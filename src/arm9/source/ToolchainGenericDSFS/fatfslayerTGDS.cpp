@@ -60,6 +60,7 @@ int		FS_init(){
 	char * devoptabFSName = (char*)"0:/";
 	initTGDS(devoptabFSName);
 	FRESULT ret = (f_mount(&dldiFs, (const TCHAR*)"0:", 1));
+	FS_InitStatus = ret == FR_OK;
 	if(ret != FR_OK){	//FRESULT: FR_OK == 0
 		//Throw ARM7DLDI exception 
 		u8 fwNo = *(u8*)(0x027FF000 + 0x5D);
@@ -169,7 +170,9 @@ int FileExists(char * filename){
 	if( isNotNullString((const char *)filename) == true ){
 		int Type = FT_NONE;
 		FILINFO fno;
-		f_stat((const TCHAR*)filename, &fno);
+		if(f_stat((const TCHAR*)filename, &fno) != FR_OK){
+			return FT_NONE;
+		}
 		if ((fno.fattrib & AM_MASK) & AM_DIR) {
 			Type = FT_DIR;
 		}
@@ -300,30 +303,48 @@ void SetfatfsAttributesToFile(char * filename, int Newgccnewlibnano_to_fatfsAttr
 BYTE posixToFatfsAttrib(int flags){
     BYTE mode = 0;
     int accmode = flags & O_ACCMODE;
-    if ((accmode == O_RDONLY) || (accmode == O_RDWR)){
+    bool canWrite = accmode == O_WRONLY || accmode == O_RDWR;
+    if (accmode == O_RDONLY || accmode == O_RDWR){
         mode |= FA_READ;
     }
-    if ((accmode == O_WRONLY) || (accmode == O_RDWR)){
+    if (canWrite || (flags & O_TRUNC)){
         mode |= FA_WRITE;
-
-        if (!(flags & O_CREAT))
-        {
-            mode |= FA_OPEN_EXISTING;
-        }
-        else if (flags & O_EXCL)
-        {
+    }
+    if (flags & O_CREAT){
+        if (flags & O_EXCL){
             mode |= FA_CREATE_NEW;
         }
-        else if ((flags & O_TRUNC) || (flags & O_CREAT))
-        {
+        else if (flags & O_TRUNC){
             mode |= FA_CREATE_ALWAYS;
         }
-        else
-        {
+        else if ((flags & O_APPEND) && canWrite){
+            mode |= FA_OPEN_APPEND;
+        }
+        else{
             mode |= FA_OPEN_ALWAYS;
         }
     }
+    else if (flags & O_TRUNC){
+        mode |= FA_CREATE_ALWAYS;
+    }
+    else if ((flags & O_APPEND) && canWrite){
+        mode |= FA_OPEN_APPEND;
+    }
     return mode;
+}
+
+static FRESULT fatfs_open_posix(FIL *filp, const TCHAR *pathname, int flags){
+    int accmode = flags & O_ACCMODE;
+    bool appendWrite = (flags & O_APPEND) &&
+                       (accmode == O_WRONLY || accmode == O_RDWR);
+    if (!(flags & O_CREAT) && ((flags & O_TRUNC) || appendWrite)){
+        FILINFO fno;
+        FRESULT result = f_stat(pathname, &fno);
+        if (result != FR_OK){
+            return result;
+        }
+    }
+    return f_open(filp, pathname, posixToFatfsAttrib(flags));
 }
 
 //fatfs -> posix
@@ -782,7 +803,7 @@ bool setFileClassObj(int FileClassListIndex, struct FileClass * FileClassObj, st
 }
 
 struct FileClass * getFileClassFromList(int FileClassListIndex, struct FileClassList * lst){
-	if( (lst == NULL) || ( (FileClassListIndex > FileClassItems) || (FileClassListIndex < 0) )  ){ //order is important in order to prevent &catch null referencing of out of bounds FileClass by index
+	if( (lst == NULL) || ( (FileClassListIndex >= FileClassItems) || (FileClassListIndex < 0) )  ){ //order is important in order to prevent &catch null referencing of out of bounds FileClass by index
 		return NULL;
 	}
 	return (struct FileClass *)&lst->fileList[FileClassListIndex];
@@ -1246,11 +1267,7 @@ int fatfs_close (int structFDIndex){
         FRESULT result;
         filp = pfd->filPtr;
         result = f_close(filp);
-        if (
-		(result == FR_OK)			//file sync with hardware SD ok
-		||
-		(result == FR_DISK_ERR)		//create file (fwrite + w): file didn't exist before open(); thus file descriptor didn't have any data of sectors to compare with. Exception expected
-		){
+        if (result == FR_OK){
 			//struct stat buf;	//flush stat
 			memset (&pfd->stat, 0, sizeof(pfd->stat));
 			
@@ -1357,7 +1374,6 @@ void initStructFDHandle(struct fd *pfd, int flags, const FILINFO *fno, int struc
 //returns an internal index struct fd allocated
 int fatfs_open_file(const sint8 *pathname, int flags, const FILINFO *fno){
 	//Lookup if file is already open.
-	BYTE mode;
 	FRESULT result;
 	int structFDIndex = getStructFDIndexByFileName((char*)pathname);
 	if(structFDIndex != structfd_posixInvalidFileDirOrBufferHandle){
@@ -1379,21 +1395,13 @@ int fatfs_open_file(const sint8 *pathname, int flags, const FILINFO *fno){
     }
 	else{
 		FILINFO fno_after;
-        if(flags & O_CREAT){
-			result = f_unlink((const TCHAR*)pathname);
-			if (result == FR_OK){
-				//file was deleted
-			}
-			else{
-				//file does not exist
-			}
-		}
-		mode = posixToFatfsAttrib(flags);
-		result = f_open(fdinst->filPtr, (const TCHAR*)pathname, mode);	/* Opens an existing file. If not exist, creates a new file. */
-		if (result == FR_OK){		
-			result = f_stat((const TCHAR*)pathname, &fno_after);
+		result = fatfs_open_posix(fdinst->filPtr, (const TCHAR*)pathname, flags);
+		if (result == FR_OK){
+			memset(&fno_after, 0, sizeof(fno_after));
+			fno_after.fsize = fdinst->filPtr->obj.objsize;
+			fno_after.fattrib = fdinst->filPtr->obj.attr;
 			fno = &fno_after;			
-			if ((result == FR_OK) && (TGDSFS_detectUnicode(fdinst) == true)){
+			if (TGDSFS_detectUnicode(fdinst) == true){
 				//Update struct fd with new FIL
 				initStructFDHandle(fdinst, flags, fno, structFDIndex, FT_FILE);
 				//copy full file path (posix <- fatfs)
@@ -1404,6 +1412,12 @@ int fatfs_open_file(const sint8 *pathname, int flags, const FILINFO *fno){
 				strncpy(fdinst->fd_name, pathname, topsize);
 			}
 			else{
+				if(result == FR_OK){
+					result = FR_INVALID_OBJECT;
+				}
+				if(fdinst->filPtr != NULL){
+					f_close(fdinst->filPtr);
+				}
 				errno = fresultToErrno(result);
 				
 				//free struct fd
@@ -1426,6 +1440,7 @@ int fatfs_open_file(const sint8 *pathname, int flags, const FILINFO *fno){
 			}
 		}
         else {	//invalid file or O_CREAT wasn't issued
+        	errno = fresultToErrno(result);
 			
 			//free struct fd
 			int i_fil = FileHandleFree(fdinst->cur_entry.d_ino);	//returns structfd index that was deallocated
@@ -1603,11 +1618,7 @@ int fatfs_closeDirectStructFD(struct fd * pfd){
 		FRESULT result;
 		filp = pfd->filPtr;
 		result = f_close(filp);
-		if (
-		(result == FR_OK)			//file sync with hardware SD ok
-		||
-		(result == FR_DISK_ERR)		//create file (fwrite + w): file didn't exist before open(); thus file descriptor didn't have any data of sectors to compare with. Exception expected
-		){
+		if (result == FR_OK){
 			//struct stat buf;	//flush stat
 			memset (&pfd->stat, 0, sizeof(pfd->stat));
 			
@@ -1639,7 +1650,6 @@ int fatfs_closeDirectStructFD(struct fd * pfd){
 
 //Maps a new struct fd / Creates filehandles when opening a new file
 int fatfs_open_fileIntoTargetStructFD(const sint8 *pathname, char * posixFlags, struct fd * directStructFD){
-	BYTE mode;
 	FRESULT result;
 	struct fd * fdinst = NULL;
 	int structFDIndex = -2;
@@ -1669,20 +1679,12 @@ int fatfs_open_fileIntoTargetStructFD(const sint8 *pathname, char * posixFlags, 
 	else{
 		FILINFO fno_after;
 		int flags = charPosixToFlagPosix(posixFlags);
-        if(flags & O_CREAT){
-			result = f_unlink((const TCHAR*)pathname);
-			if (result == FR_OK){
-				//file was deleted
-			}
-			else{
-				//file does not exist
-			}
-		}
-		mode = posixToFatfsAttrib(flags);
-		result = f_open(fdinst->filPtr, (const TCHAR*)pathname, mode);	/* Opens an existing file. If not exist, creates a new file. */
-		if (result == FR_OK){		
-			result = f_stat((const TCHAR*)pathname, &fno_after);
-			if ((result == FR_OK) && (TGDSFS_detectUnicode(fdinst) == true)){
+		result = fatfs_open_posix(fdinst->filPtr, (const TCHAR*)pathname, flags);
+		if (result == FR_OK){
+			memset(&fno_after, 0, sizeof(fno_after));
+			fno_after.fsize = fdinst->filPtr->obj.objsize;
+			fno_after.fattrib = fdinst->filPtr->obj.attr;
+			if (TGDSFS_detectUnicode(fdinst) == true){
 				//Update struct fd with new FIL
 				initStructFDHandle(fdinst, flags, &fno_after, structFDIndex, FT_FILE);
 		
@@ -1694,6 +1696,12 @@ int fatfs_open_fileIntoTargetStructFD(const sint8 *pathname, char * posixFlags, 
 				strncpy(fdinst->fd_name, pathname, topsize);
 			}
 			else{
+				if(result == FR_OK){
+					result = FR_INVALID_OBJECT;
+				}
+				if(fdinst->filPtr != NULL){
+					f_close(fdinst->filPtr);
+				}
 				errno = fresultToErrno(result);
 				
 				//free struct fd
@@ -1716,6 +1724,7 @@ int fatfs_open_fileIntoTargetStructFD(const sint8 *pathname, char * posixFlags, 
 			}
 		}
         else {	//invalid file or O_CREAT wasn't issued
+			errno = fresultToErrno(result);
 			if(directStructFD == NULL){
 				//free struct fd
 				int i_fil = FileHandleFree(fdinst->cur_entry.d_ino);	//returns structfd index that was deallocated

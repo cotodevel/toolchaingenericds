@@ -228,10 +228,14 @@ bool dldi_handler_read_sectors(sec_t sector, sec_t numSectors, void* buffer) {
 		setValueSafe(&fifomsg[20], (uint32)sector);
 		setValueSafe(&fifomsg[21], (uint32)numSectors);
 		setValueSafe(&fifomsg[22], (uint32)targetMem);
+		setValueSafe(&fifomsg[24], 0);
 		setValueSafe(&fifomsg[23], (uint32)IPC_READ_ARM7DLDI_REQBYIRQ);
 		sendByteIPC(IPC_SEND_TGDS_CMD);
 		while( ((uint32)getValueSafe(&fifomsg[23])) != ((uint32)0) ){
 			swiDelay(1);
+		}
+		if(getValueSafe(&fifomsg[24]) == 0){
+			return false;
 		}
 		memcpy((uint16_t*)buffer, (uint16_t*)targetMem, (numSectors * 512));
 		coherent_user_range_by_size((uint32)buffer, (sint32)(numSectors * 512));
@@ -291,12 +295,13 @@ bool dldi_handler_write_sectors(sec_t sector, sec_t numSectors, const void* buff
 		setValueSafe(&fifomsg[20], (uint32)sector);
 		setValueSafe(&fifomsg[21], (uint32)numSectors);
 		setValueSafe(&fifomsg[22], (uint32)targetMem);
+		setValueSafe(&fifomsg[24], 0);
 		setValueSafe(&fifomsg[23], (uint32)IPC_WRITE_ARM7DLDI_REQBYIRQ);
 		sendByteIPC(IPC_SEND_TGDS_CMD);
 		while( ((uint32)getValueSafe(&fifomsg[23])) != ((uint32)0) ){
 			swiDelay(1);
 		}
-		return true;
+		return getValueSafe(&fifomsg[24]) != 0;
 		#endif
 		#if defined(WIN32)
 		fseek(virtualDLDIDISKImg, 512*sector, SEEK_SET);
