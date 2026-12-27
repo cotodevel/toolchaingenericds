@@ -140,6 +140,10 @@ DRESULT disk_ioctl (
 	void *buff		/* Buffer to send/receive control data */
 )
 {
+	if(cmd == CTRL_SYNC){
+		// DLDI/SDIO sector writes are synchronous.
+		return RES_OK;
+	}
 	return RES_PARERR;
 }
 
