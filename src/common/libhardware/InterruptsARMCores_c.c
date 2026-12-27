@@ -255,14 +255,16 @@ void NDS_IRQHandler(){
 						uint32 sector = getValueSafe(&fifomsg[20]);
 						uint32 numSectors = getValueSafe(&fifomsg[21]);
 						uint32 * targetMem = (uint32*)getValueSafe(&fifomsg[22]);
-						dldiInterface->ioInterface.readSectors(sector, numSectors, targetMem);
+						bool retval = dldiInterface->ioInterface.readSectors(sector, numSectors, targetMem);
+						setValueSafe(&fifomsg[24], (u32)retval);
 					}break;
 					case(IPC_WRITE_ARM7DLDI_REQBYIRQ):{
 						struct DLDI_INTERFACE * dldiInterface = (struct DLDI_INTERFACE *)DLDIARM7Address;
 						uint32 sector = getValueSafe(&fifomsg[20]);
 						uint32 numSectors = getValueSafe(&fifomsg[21]);
 						uint32 * targetMem = (uint32*)getValueSafe(&fifomsg[22]);
-						dldiInterface->ioInterface.writeSectors(sector, numSectors, targetMem);
+						bool retval = dldiInterface->ioInterface.writeSectors(sector, numSectors, targetMem);
+						setValueSafe(&fifomsg[24], (u32)retval);
 					}break;
 					
 						//TWL SD Hardware
