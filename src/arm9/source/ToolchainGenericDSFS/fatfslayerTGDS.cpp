@@ -33,6 +33,7 @@ USA
 #include "clockTGDS.h"
 #include "typedefsTGDS.h"
 #include "exceptionTGDS.h"
+#include "ipcfifoTGDS.h"
 #endif
 
 #if defined(WIN32)
@@ -67,6 +68,9 @@ int		FS_init(){
 		int TGDSDebuggerStage = 1;
 		handleDSInitError(TGDSDebuggerStage, (u32)fwNo);
 	}
+	writeLoggerHandler = (writeLoggerFunc)&writeLogger;
+	struct sIPCSharedTGDS * TGDSIPC = TGDSIPCStartAddress;
+	TGDSIPC->printf7Logger = (u32*)&printf7LoggerImplementation;
     return (int)ret; 
 }
 

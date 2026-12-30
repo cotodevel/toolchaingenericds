@@ -52,6 +52,10 @@ USA
 #include "consoleTGDS.h"
 #endif
 
+//ARM7 WriteLogger handler
+writeLoggerFunc writeLoggerHandler = NULL;
+char printf7LoggerImplementation[MAX_TGDSFILENAME_LENGTH];
+
 //arg 0: channel
 //arg 1: arg0: handler, arg1: userdata
 u32 fifoFunc[FIFO_CHANNELS][2];	//context is only passed on callback prototype stage, because, the channel index generates the callee callback
@@ -570,6 +574,20 @@ void HandleFifoNotEmpty(){
 				}
 			}	
 			break;
+
+			case(FIFO_ARM7_PRINTF):{
+				struct sIPCSharedTGDS * TGDSIPC = TGDSIPCStartAddress;
+				uint32 * fifomsg = (uint32 *)&TGDSIPC->fifoMesaggingQueue[0];
+				char * printf7Logger = (char*)TGDSIPC->printf7Logger;
+				//writeLogger handler
+				int written = 0;
+				if(writeLoggerHandler != NULL){
+					//written = writeLoggerHandler(printf7Logger); //todo
+				}
+				setValueSafe(&fifomsg[16], (u32)0);
+			}
+			break;
+			
 			#endif
 		}
 		
@@ -649,4 +667,19 @@ bool getNTRorTWLModeFromExternalProcessor(){
 	return (bool)getValueSafe(&fifomsg[8]);
 }
 
+#endif
+
+#if defined(ARM7) && defined(ARM7ENABLESPRINTF)
+void ARM7Printf(char * str){
+	struct sIPCSharedTGDS * TGDSIPC = TGDSIPCStartAddress;
+	uint32 * fifomsg = (uint32 *)&TGDSIPC->fifoMesaggingQueue[0];
+	char * printf7Logger = (char*)TGDSIPC->printf7Logger;
+	sprintf(printf7Logger, "%s", str);
+	
+	setValueSafe(&fifomsg[16], (u32)FIFO_ARM7_PRINTF);
+	SendFIFOWords(FIFO_ARM7_PRINTF, 0xFF);
+	while( ( ((uint32)getValueSafe(&fifomsg[16])) == ((uint32)FIFO_ARM7_PRINTF)) ){
+		swiDelay(1);
+	}
+}
 #endif

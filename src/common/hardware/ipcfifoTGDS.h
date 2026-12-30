@@ -67,7 +67,9 @@ USA
 	#define FIFO_SHUTDOWN_DS	(uint32)(0xffff021A)
 	//reset NTR/TWL unit
 	#define FIFO_RESET_DS	(uint32)(0xffff021B)
-	
+
+	#define FIFO_ARM7_PRINTF	(uint32)(0xffff021D)
+
 //DLDI ARM7
 #define TGDS_DLDI_ARM7_STATUS_INIT	(int)(0xffff0300)
 	#define TGDS_DLDI_ARM7_STATUS_STAGE0	(int)(0xffff1010)	//ARM9 Inits ARM7 DLDI context. Passes the target DLDI address and waits for DLDI to be relocated to such address.
@@ -225,8 +227,8 @@ typedef struct sIPCSharedTGDS {
 	int screenOrientationSubEngine;
 	bool touchScreenEnabled;
 	
-	//args through ARM7 print debugger
-	int argvCount;
+	//used by ARM7 to print debug messages to ARM9 console
+	u32 * printf7Logger;	
 	
 	//ARM7 Filesystem
 	bool initStatus;
@@ -283,6 +285,9 @@ static inline uint8 receiveByteIPC(){
 	return (REG_IPC_SYNC&0xf);
 }
 
+//ARM7 WriteLogger handler
+typedef int (*writeLoggerFunc)(char * str);
+
 #endif
 
 #ifdef __cplusplus
@@ -309,6 +314,14 @@ extern u32 fifoFunc[FIFO_CHANNELS][2];	//context is only passed on callback prot
 extern struct sIPCSharedTGDS* getsIPCSharedTGDS();
 extern void XYReadScrPosUser(struct touchPosition * StouchScrPosInst);
 extern bool getNTRorTWLModeFromExternalProcessor();
+
+extern writeLoggerFunc writeLoggerHandler;
+extern char printf7LoggerImplementation[MAX_TGDSFILENAME_LENGTH];
+
+#if defined(ARM7) 
+extern void ARM7Printf(char * str);
+#endif
+
 #ifdef __cplusplus
 }
 #endif
