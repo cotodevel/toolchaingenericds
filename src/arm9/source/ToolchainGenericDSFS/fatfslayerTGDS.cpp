@@ -303,48 +303,30 @@ void SetfatfsAttributesToFile(char * filename, int Newgccnewlibnano_to_fatfsAttr
 BYTE posixToFatfsAttrib(int flags){
     BYTE mode = 0;
     int accmode = flags & O_ACCMODE;
-    bool canWrite = accmode == O_WRONLY || accmode == O_RDWR;
-    if (accmode == O_RDONLY || accmode == O_RDWR){
+    if ((accmode == O_RDONLY) || (accmode == O_RDWR)){
         mode |= FA_READ;
     }
-    if (canWrite || (flags & O_TRUNC)){
+    if ((accmode == O_WRONLY) || (accmode == O_RDWR)){
         mode |= FA_WRITE;
-    }
-    if (flags & O_CREAT){
-        if (flags & O_EXCL){
+
+        if (!(flags & O_CREAT))
+        {
+            mode |= FA_OPEN_EXISTING;
+        }
+        else if (flags & O_EXCL)
+        {
             mode |= FA_CREATE_NEW;
         }
-        else if (flags & O_TRUNC){
+        else if ((flags & O_TRUNC) || (flags & O_CREAT))
+        {
             mode |= FA_CREATE_ALWAYS;
         }
-        else if ((flags & O_APPEND) && canWrite){
-            mode |= FA_OPEN_APPEND;
-        }
-        else{
+        else
+        {
             mode |= FA_OPEN_ALWAYS;
         }
     }
-    else if (flags & O_TRUNC){
-        mode |= FA_CREATE_ALWAYS;
-    }
-    else if ((flags & O_APPEND) && canWrite){
-        mode |= FA_OPEN_APPEND;
-    }
     return mode;
-}
-
-static FRESULT fatfs_open_posix(FIL *filp, const TCHAR *pathname, int flags){
-    int accmode = flags & O_ACCMODE;
-    bool appendWrite = (flags & O_APPEND) &&
-                       (accmode == O_WRONLY || accmode == O_RDWR);
-    if (!(flags & O_CREAT) && ((flags & O_TRUNC) || appendWrite)){
-        FILINFO fno;
-        FRESULT result = f_stat(pathname, &fno);
-        if (result != FR_OK){
-            return result;
-        }
-    }
-    return f_open(filp, pathname, posixToFatfsAttrib(flags));
 }
 
 //fatfs -> posix
@@ -1375,6 +1357,7 @@ void initStructFDHandle(struct fd *pfd, int flags, const FILINFO *fno, int struc
 int fatfs_open_file(const sint8 *pathname, int flags, const FILINFO *fno){
 	//Lookup if file is already open.
 	FRESULT result;
+	BYTE mode;
 	int structFDIndex = getStructFDIndexByFileName((char*)pathname);
 	if(structFDIndex != structfd_posixInvalidFileDirOrBufferHandle){
 		return structFDIndex;
@@ -1395,13 +1378,21 @@ int fatfs_open_file(const sint8 *pathname, int flags, const FILINFO *fno){
     }
 	else{
 		FILINFO fno_after;
-		result = fatfs_open_posix(fdinst->filPtr, (const TCHAR*)pathname, flags);
-		if (result == FR_OK){
-			memset(&fno_after, 0, sizeof(fno_after));
-			fno_after.fsize = fdinst->filPtr->obj.objsize;
-			fno_after.fattrib = fdinst->filPtr->obj.attr;
+        if(flags & O_CREAT){
+			result = f_unlink((const TCHAR*)pathname);
+			if (result == FR_OK){
+				//file was deleted
+			}
+			else{
+				//file does not exist
+			}
+		}
+		mode = posixToFatfsAttrib(flags);
+		result = f_open(fdinst->filPtr, (const TCHAR*)pathname, mode);	/* Opens an existing file. If not exist, creates a new file. */
+		if (result == FR_OK){		
+			result = f_stat((const TCHAR*)pathname, &fno_after);
 			fno = &fno_after;			
-			if (TGDSFS_detectUnicode(fdinst) == true){
+			if ((result == FR_OK) && (TGDSFS_detectUnicode(fdinst) == true)){
 				//Update struct fd with new FIL
 				initStructFDHandle(fdinst, flags, fno, structFDIndex, FT_FILE);
 				//copy full file path (posix <- fatfs)
@@ -1651,6 +1642,7 @@ int fatfs_closeDirectStructFD(struct fd * pfd){
 //Maps a new struct fd / Creates filehandles when opening a new file
 int fatfs_open_fileIntoTargetStructFD(const sint8 *pathname, char * posixFlags, struct fd * directStructFD){
 	FRESULT result;
+	BYTE mode;
 	struct fd * fdinst = NULL;
 	int structFDIndex = -2;
 	if(directStructFD == NULL){
@@ -1679,12 +1671,20 @@ int fatfs_open_fileIntoTargetStructFD(const sint8 *pathname, char * posixFlags, 
 	else{
 		FILINFO fno_after;
 		int flags = charPosixToFlagPosix(posixFlags);
-		result = fatfs_open_posix(fdinst->filPtr, (const TCHAR*)pathname, flags);
-		if (result == FR_OK){
-			memset(&fno_after, 0, sizeof(fno_after));
-			fno_after.fsize = fdinst->filPtr->obj.objsize;
-			fno_after.fattrib = fdinst->filPtr->obj.attr;
-			if (TGDSFS_detectUnicode(fdinst) == true){
+        if(flags & O_CREAT){
+			result = f_unlink((const TCHAR*)pathname);
+			if (result == FR_OK){
+				//file was deleted
+			}
+			else{
+				//file does not exist
+			}
+		}
+		mode = posixToFatfsAttrib(flags);
+		result = f_open(fdinst->filPtr, (const TCHAR*)pathname, mode);	/* Opens an existing file. If not exist, creates a new file. */
+		if (result == FR_OK){		
+			result = f_stat((const TCHAR*)pathname, &fno_after);
+			if ((result == FR_OK) && (TGDSFS_detectUnicode(fdinst) == true)){
 				//Update struct fd with new FIL
 				initStructFDHandle(fdinst, flags, &fno_after, structFDIndex, FT_FILE);
 		
@@ -2914,4 +2914,44 @@ __attribute__ ((optnone))
 struct FileClassList * initFileList(){
 	return (struct FileClassList *)TGDSARM9Malloc(sizeof(struct FileClassList));
 }
+
+//Logger 
+static FIL * floggerFD;
+int openLogger(FIL * fd, char * filename){
+	floggerFD = fd;
+	int flags = charPosixToFlagPosix("w+");
+	BYTE mode = posixToFatfsAttrib(flags);
+	FRESULT result = f_open(floggerFD, (const TCHAR*)filename, mode);
+	if(result != FR_OK){
+		return -1;
+	}
+	
+	//Prevent Cache problems.
+	f_lseek (
+		floggerFD,   /* Pointer to the file object structure */
+		(DWORD)0       /* File offset in unit of byte */
+	);
+	return 0;
+}
+
+int writeLogger(char * str){
+	if(floggerFD != NULL){
+		UINT bw;
+		FRESULT result = f_write(floggerFD, (const void*)str, strlen(str), &bw);
+		if(result != FR_OK){
+			return -1;
+		}
+		f_sync(floggerFD);
+	}
+	return 0;
+
+}
+
+int closeLogger(){
+	if(floggerFD != NULL){
+		f_close(floggerFD);
+	}
+	return 0;
+}
+
 #endif
