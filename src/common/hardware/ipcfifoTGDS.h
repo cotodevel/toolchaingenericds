@@ -227,7 +227,10 @@ typedef struct sIPCSharedTGDS {
 	int screenOrientationSubEngine;
 	bool touchScreenEnabled;
 	
-	//used by ARM7 to print debug messages to ARM9 console
+	//ARM7 printf requires: 
+	//src/common/libhardware/ntr7/Makefile -DARM7ENABLESPRINTF added
+	//src/common/libhardware/twl7/Makefile -DARM7ENABLESPRINTF added
+	//Then use ARM7Printf(char * str); in TGDS Project ARM7 Core
 	u32 * printf7Logger;	
 	
 	//ARM7 Filesystem
