@@ -591,4 +591,9 @@ static struct FileClassList * randomizeFileClassList(struct FileClassList * lst)
 ////////////////////////////////////////////////////////////////////////////INTERNAL CODE END/////////////////////////////////////////////////////////////////////////////////////
 
 #endif
+
+extern int openLogger(FIL * fd, char * filename);
+extern int writeLogger(char * str);
+extern int closeLogger();
+
 #endif
