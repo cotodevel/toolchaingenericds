@@ -2939,7 +2939,7 @@ int openLogger(FIL * fd, char * filename){
 }
 
 int writeLogger(char * str){
-	if(floggerFD != NULL){
+	if((floggerFD != NULL) && (isNotNullString((const char *)str) == true) && (strlen(str) > 0) ){
 		UINT bw;
 		FRESULT result = f_write(floggerFD, (const void*)str, strlen(str), &bw);
 		if(result != FR_OK){
