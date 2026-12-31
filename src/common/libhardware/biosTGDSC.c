@@ -169,5 +169,13 @@ void taskARM9SVC(u32 * args){
 	if(SoundStreamUpdateSoundStreamARM9LibUtilsCallback != NULL){
 		SoundStreamUpdateSoundStreamARM9LibUtilsCallback();
 	}
+
+	//Default ARM7 printf logger
+	if((handleWriteLoggerHandler == true) && (writeLoggerHandler != NULL)){
+		handleWriteLoggerHandler = false;
+		struct sIPCSharedTGDS * TGDSIPC = TGDSIPCStartAddress;
+		char * printf7Logger = (char*)TGDSIPC->printf7Logger;
+		writeLoggerHandler(printf7Logger);
+	}
 }
 #endif

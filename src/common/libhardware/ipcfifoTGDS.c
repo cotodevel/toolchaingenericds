@@ -55,6 +55,7 @@ USA
 //ARM7 WriteLogger handler
 writeLoggerFunc writeLoggerHandler = NULL;
 char printf7LoggerImplementation[MAX_TGDSFILENAME_LENGTH];
+bool handleWriteLoggerHandler = false; //write handler can't run on interrupt context, so we need to handle it on injected TGDS ARM9 services (main loop).
 
 //arg 0: channel
 //arg 1: arg0: handler, arg1: userdata
@@ -578,12 +579,8 @@ void HandleFifoNotEmpty(){
 			case(FIFO_ARM7_PRINTF):{
 				struct sIPCSharedTGDS * TGDSIPC = TGDSIPCStartAddress;
 				uint32 * fifomsg = (uint32 *)&TGDSIPC->fifoMesaggingQueue[0];
-				char * printf7Logger = (char*)TGDSIPC->printf7Logger;
 				//writeLogger handler
-				int written = 0;
-				if(writeLoggerHandler != NULL){
-					//written = writeLoggerHandler(printf7Logger); //todo
-				}
+				handleWriteLoggerHandler = true;
 				setValueSafe(&fifomsg[16], (u32)0);
 			}
 			break;

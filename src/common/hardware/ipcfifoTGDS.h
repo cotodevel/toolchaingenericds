@@ -320,6 +320,7 @@ extern bool getNTRorTWLModeFromExternalProcessor();
 
 extern writeLoggerFunc writeLoggerHandler;
 extern char printf7LoggerImplementation[MAX_TGDSFILENAME_LENGTH];
+extern bool handleWriteLoggerHandler;
 
 #if defined(ARM7) 
 extern void ARM7Printf(char * str);
